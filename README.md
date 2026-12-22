@@ -95,7 +95,8 @@ The API token needs the **Account - Workers Scripts - Read** permission.
 - `branch_url` is the Preview URL. It always points to the latest deployment of
   the branch.
 - `wait_until_ready: true` polls every 5 seconds until the Preview and a
-  matching deployment exist. Set `timeout-minutes` on the job to bound the wait.
+  matching deployment exist. A failed build creates no deployment, so the action
+  waits until `wait_timeout_minutes` runs out.
 - `environment` does not apply to Workers.
 - If you set a custom Preview name, pass it as `branch`.
 
@@ -130,9 +131,16 @@ add the following secrets:
 | `cloudflare_project_id`  | one of      | -           | Cloudflare Pages project name (found in your Cloudflare Pages dashboard)                                      |
 | `cloudflare_worker_name` | one of      | -           | Worker name or id. Reads a [Worker Preview](#workers-previews) instead of a Pages deployment                  |
 | `wait_until_ready`       | optional    | `false`     | Wait until the Cloudflare deployment is ready before returning the URL                                        |
+| `wait_timeout_minutes`   | optional    | `60`        | Minutes to wait with `wait_until_ready` before the action fails. Set to `0` to wait without a limit           |
 | `environment`            | optional    | `preview`   | Filter by deployment environment (`preview` or `production`). Set to empty string to include all environments |
 | `commit_hash`            | optional    | -           | Filter deployments by commit hash. Useful when the same branch has multiple deployments                       |
 | `branch`                 | optional    | auto-detect | Override branch name for filtering. By default, the pull request head branch or the pushed branch             |
+
+With `wait_until_ready: true`, the action fails when the Pages deployment has
+failed, was canceled or was skipped, or when `wait_timeout_minutes` runs out.
+The default of 60 minutes is three times Cloudflare's 20 minute build limit, to
+leave room for queued builds. `timeout-minutes` on the job or step still applies
+if it is shorter.
 
 A Pages deployment without a repository name in `source.config.repo_name`, such
 as a direct upload from `wrangler pages deploy`, is matched on branch,

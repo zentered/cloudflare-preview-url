@@ -132,3 +132,73 @@ test('action prefers the branch input over the event branch', async () => {
 
   assert.equal(code, 0, output)
 })
+
+test('action stops waiting for a Pages deployment after wait_timeout_minutes', async () => {
+  stage = { name: 'build', status: 'active' }
+  const { code, output } = await runAction({
+    ...pages,
+    ...push,
+    INPUT_WAIT_UNTIL_READY: 'true',
+    INPUT_WAIT_TIMEOUT_MINUTES: '0.005'
+  })
+
+  assert.equal(code, 1, output)
+  assert.match(output, /::error::.*not ready after 0\.005 minutes/)
+  assert.doesNotMatch(output, /name=preview_url/)
+})
+
+test('action stops waiting for a Worker Preview after wait_timeout_minutes', async () => {
+  const { code, output } = await runAction({
+    ...worker,
+    GITHUB_REF: 'refs/heads/feat/unknown',
+    INPUT_WAIT_UNTIL_READY: 'true',
+    INPUT_WAIT_TIMEOUT_MINUTES: '0.005'
+  })
+
+  assert.equal(code, 1, output)
+  assert.match(output, /::error::.*not ready after 0\.005 minutes/)
+  assert.ok(requests.length >= 2, 'checks once more at the deadline')
+})
+
+test('action returns a deployment that gets ready within the timeout', async () => {
+  stage = { name: 'build', status: 'active' }
+  const result = runAction({
+    ...pages,
+    ...push,
+    INPUT_WAIT_UNTIL_READY: 'true',
+    INPUT_WAIT_TIMEOUT_MINUTES: '1'
+  })
+  setTimeout(() => (stage = { name: 'deploy', status: 'success' }), 1000)
+  const { code, output } = await result
+
+  assert.equal(code, 0, output)
+  assert.match(output, /build: active/)
+  assert.match(output, /name=preview_url/)
+})
+
+test('action waits without a limit when wait_timeout_minutes is 0', async () => {
+  stage = { name: 'build', status: 'active' }
+  const { signal, output } = await runAction({
+    ...pages,
+    ...push,
+    INPUT_WAIT_UNTIL_READY: 'true',
+    INPUT_WAIT_TIMEOUT_MINUTES: '0'
+  })
+
+  assert.equal(signal, 'SIGTERM', output)
+  assert.doesNotMatch(output, /not ready after/)
+})
+
+for (const value of ['-1', 'ten', 'Infinity']) {
+  test(`action rejects wait_timeout_minutes: ${value}`, async () => {
+    const { code, output } = await runAction({
+      ...pages,
+      ...push,
+      INPUT_WAIT_TIMEOUT_MINUTES: value
+    })
+
+    assert.equal(code, 1, output)
+    assert.match(output, /wait_timeout_minutes must be 0 or a positive number/)
+    assert.equal(requests.length, 0)
+  })
+}
