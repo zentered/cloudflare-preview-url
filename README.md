@@ -132,7 +132,7 @@ add the following secrets:
 | `wait_until_ready`       | optional    | `false`     | Wait until the Cloudflare deployment is ready before returning the URL                                        |
 | `environment`            | optional    | `preview`   | Filter by deployment environment (`preview` or `production`). Set to empty string to include all environments |
 | `commit_hash`            | optional    | -           | Filter deployments by commit hash. Useful when the same branch has multiple deployments                       |
-| `branch`                 | optional    | auto-detect | Override branch name for filtering. By default, uses the branch from the GitHub context                       |
+| `branch`                 | optional    | auto-detect | Override branch name for filtering. By default, the pull request head branch or the pushed branch             |
 
 A Pages deployment without a repository name in `source.config.repo_name`, such
 as a direct upload from `wrangler pages deploy`, is matched on branch,

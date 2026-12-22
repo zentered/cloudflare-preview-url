@@ -110872,8 +110872,12 @@ async function runWorkers(options) {
 
 async function run() {
   try {
+    // On pull_request events GITHUB_REF is refs/pull/N/merge. The branch name is
+    // only in GITHUB_HEAD_REF, which is empty on other events.
     const githubRef =
-      getInput('branch', { required: false }) || process.env.GITHUB_REF
+      getInput('branch', { required: false }) ||
+      process.env.GITHUB_HEAD_REF ||
+      process.env.GITHUB_REF
     const githubProject = process.env.GITHUB_REPOSITORY
     const inputHash = getInput('commit_hash', { required: false })
     const projectId = getInput('cloudflare_project_id')
