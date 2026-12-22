@@ -24,3 +24,14 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npx semantic-release
+      # Users pin the major tag (v2). semantic-release only creates vX.Y.Z.
+      - name: Move the major version tag
+        run: |
+          version=$(git tag --points-at HEAD --list 'v*.*.*' --sort=-v:refname | head -n 1)
+          if [ -z "$version" ]; then
+            echo "No release on this commit"
+            exit 0
+          fi
+          major=${version%%.*}
+          git tag --force "$major" "$version^{commit}"
+          git push --force origin "refs/tags/$major"
