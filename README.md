@@ -55,7 +55,7 @@ jobs:
       - run: sleep 30
 
       - name: Get Cloudflare Preview URL
-        uses: zentered/cloudflare-preview-url@v1
+        uses: zentered/cloudflare-preview-url@v2.1.0
         id: cloudflare_preview_url
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -80,13 +80,14 @@ The API token needs the **Account - Workers Scripts - Read** permission.
 
 ```yaml
 - name: Get Worker Preview URL
-  uses: zentered/cloudflare-preview-url@v1
+  uses: zentered/cloudflare-preview-url@v2.1.0
   id: worker_preview_url
   env:
     CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
     CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   with:
     cloudflare_worker_name: 'your-worker-name'
+    branch: ${{ github.head_ref || github.ref_name }}
     commit_hash: ${{ github.event.pull_request.head.sha || github.sha }}
     wait_until_ready: true
 ```
@@ -97,6 +98,10 @@ The API token needs the **Account - Workers Scripts - Read** permission.
 - `wait_until_ready: true` polls every 5 seconds until the Preview and a
   matching deployment exist. A failed build creates no deployment, so the action
   waits until `wait_timeout_minutes` runs out.
+- On `pull_request` events `github.sha` is a merge commit that Cloudflare does
+  not build. The example passes the head commit instead.
+- v2.1.0 does not detect the branch on `pull_request` events, so the example
+  sets `branch`. Later versions detect it.
 - `environment` does not apply to Workers.
 - If you set a custom Preview name, pass it as `branch`.
 
@@ -140,7 +145,8 @@ With `wait_until_ready: true`, the action fails when the Pages deployment has
 failed, was canceled or was skipped, or when `wait_timeout_minutes` runs out.
 The default of 60 minutes is three times Cloudflare's 20 minute build limit, to
 leave room for queued builds. `timeout-minutes` on the job or step still applies
-if it is shorter.
+if it is shorter. v2.1.0 and earlier have no `wait_timeout_minutes` and wait
+without a limit.
 
 A Pages deployment without a repository name in `source.config.repo_name`, such
 as a direct upload from `wrangler pages deploy`, is matched on branch,
