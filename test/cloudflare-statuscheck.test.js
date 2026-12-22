@@ -237,3 +237,93 @@ test('waitForDeployment() should abort when the response has no deployment', asy
     'no build with this ID found.'
   )
 })
+
+async function checkStatusOf(deployment) {
+  const setFailed = mock.fn()
+  const checkDeploymentStatus = await esmock(
+    '../src/cloudflare-statuscheck.js',
+    {
+      '@actions/core': {
+        info: mock.fn(),
+        debug: mock.fn(),
+        error: mock.fn(),
+        setFailed
+      },
+      '../src/cloudflare-client.js': {
+        default: mock.fn(function () {
+          return {
+            pages: {
+              projects: { deployments: { get: async () => deployment } }
+            }
+          }
+        })
+      }
+    }
+  )
+  const result = checkDeploymentStatus(
+    '123xyz',
+    'zentered',
+    undefined,
+    'cf-project',
+    '123abc'
+  )
+  return { result, setFailed }
+}
+
+for (const status of ['canceled', 'skipped']) {
+  test(`waitForDeployment() should abort when a stage is ${status}`, async () => {
+    const { result, setFailed } = await checkStatusOf({
+      id: '123abc',
+      is_skipped: false,
+      latest_stage: { name: 'build', status }
+    })
+
+    await assert.rejects(result, {
+      message: `Failed to fetch deployment status: Build ${status}. Abort.`
+    })
+    assert.equal(setFailed.mock.calls[0].arguments[0], `build: ${status}`)
+  })
+}
+
+test('waitForDeployment() should abort when the deployment is flagged as skipped', async () => {
+  const { result, setFailed } = await checkStatusOf({
+    id: '123abc',
+    is_skipped: true,
+    skip_reason: 'branch_config',
+    latest_stage: { name: 'queued', status: 'idle' }
+  })
+
+  await assert.rejects(result, {
+    message: 'Failed to fetch deployment status: Build skipped. Abort.'
+  })
+  assert.equal(
+    setFailed.mock.calls[0].arguments[0],
+    'queued: skipped (branch_config)'
+  )
+})
+
+for (const [name, status] of [
+  ['queued', 'idle'],
+  ['build', 'active'],
+  ['build', 'success']
+]) {
+  test(`waitForDeployment() should keep waiting on ${name}: ${status}`, async () => {
+    const { result } = await checkStatusOf({
+      id: '123abc',
+      is_skipped: false,
+      latest_stage: { name, status }
+    })
+
+    assert.equal(await result, false)
+  })
+}
+
+test('waitForDeployment() should accept a finished deploy that is flagged as skipped', async () => {
+  const { result } = await checkStatusOf({
+    id: '123abc',
+    is_skipped: true,
+    latest_stage: { name: 'deploy', status: 'success' }
+  })
+
+  assert.equal(await result, true)
+})
