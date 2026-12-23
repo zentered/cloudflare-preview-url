@@ -29,7 +29,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm test
-      - run: npx semantic-release
+      - run: npx semantic-release@25.0.9
       # Users pin the major tag (v2). semantic-release only creates vX.Y.Z. Move
       # it only when this commit is the newest release of its major, so a rerun of
       # an old run cannot move it back.
