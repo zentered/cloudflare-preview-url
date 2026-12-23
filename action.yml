@@ -18,6 +18,12 @@ inputs:
       deployment exists.'
     required: false
     default: ''
+  wait_timeout_minutes:
+    description:
+      'Minutes to wait with wait_until_ready before the action fails. Set to 0
+      to wait without a limit.'
+    required: false
+    default: '60'
   environment:
     description:
       "Which Cloudflare deployment environments to allow. If set to null,

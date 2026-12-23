@@ -28605,6 +28605,8 @@ module.exports = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("util");
 /************************************************************************/
 var __webpack_exports__ = {};
 
+;// CONCATENATED MODULE: external "node:fs"
+const external_node_fs_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("node:fs");
 ;// CONCATENATED MODULE: external "os"
 const external_os_namespaceObject = __WEBPACK_EXTERNAL_createRequire(import.meta.url)("os");
 ;// CONCATENATED MODULE: ./node_modules/@actions/core/lib/utils.js
@@ -110642,6 +110644,14 @@ async function getDeploymentUrl(
 ;
 
 
+// A stage with one of these statuses does not run again. The other values in the
+// Cloudflare API are idle, active and success.
+const FAILED_STATUSES = {
+  failure: 'failed',
+  canceled: 'canceled',
+  skipped: 'skipped'
+}
+
 async function waitForDeployment(
   token,
   accountId,
@@ -110672,15 +110682,24 @@ async function waitForDeployment(
       `Deployment status (#${build.short_id}) ${build.latest_stage.name}: ${build.latest_stage.status}`
     )
 
-    if (build.latest_stage.status === 'failure') {
-      setFailed(`${build.latest_stage.name}: ${build.latest_stage.status}`)
-      throw new Error('Build failed. Abort.')
+    const { name, status } = build.latest_stage
+
+    if (name === 'deploy' && status === 'success') {
+      return true
     }
 
-    return (
-      build.latest_stage.name === 'deploy' &&
-      build.latest_stage.status === 'success'
-    )
+    // A skipped deployment can keep a stage that never starts, such as
+    // queued: idle.
+    const finalStatus = build.is_skipped ? 'skipped' : status
+    const outcome = FAILED_STATUSES[finalStatus]
+
+    if (outcome) {
+      const reason = build.skip_reason ? ` (${build.skip_reason})` : ''
+      setFailed(`${name}: ${finalStatus}${reason}`)
+      throw new Error(`Build ${outcome}. Abort.`)
+    }
+
+    return false
   } catch (error) {
     core_error('Error fetching deployment status from Cloudflare API')
     core_error(error.message)
@@ -110774,8 +110793,73 @@ async function getWorkerPreviewUrl(
 
 
 
+
 async function delay(ms) {
   return await new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Reads wait_timeout_minutes. The default covers a build that runs into
+ * Cloudflare's 20 minute build limit after waiting for two others in the queue.
+ *
+ * @returns {number} Minutes to wait, or 0 for no limit
+ */
+function getWaitTimeout() {
+  const input = getInput('wait_timeout_minutes') || '60'
+  const minutes = Number(input)
+  if (!Number.isFinite(minutes) || minutes < 0) {
+    throw new Error(
+      `wait_timeout_minutes must be 0 or a positive number, got "${input}".`
+    )
+  }
+  return minutes
+}
+
+/**
+ * Calls check every interval until it returns a truthy value, and once more at
+ * the deadline.
+ *
+ * @param {Function} check - Async function to poll
+ * @param {number} interval - Milliseconds between two calls
+ * @param {number} timeoutMinutes - Minutes to wait, or 0 for no limit
+ * @returns {Promise<*>} The first truthy result of check
+ */
+async function poll(check, interval, timeoutMinutes) {
+  const deadline =
+    timeoutMinutes === 0 ? Infinity : Date.now() + timeoutMinutes * 60 * 1000
+
+  for (;;) {
+    const result = await check()
+    if (result) {
+      return result
+    }
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      throw new Error(
+        `The deployment was not ready after ${timeoutMinutes} minutes. Check the build in the Cloudflare dashboard, or raise wait_timeout_minutes.`
+      )
+    }
+    await delay(Math.min(interval, remaining))
+  }
+}
+
+/**
+ * Returns true when the event is a pull request from another repository.
+ * GITHUB_HEAD_REF has only the branch name, so a fork's branch can have the
+ * name of an unrelated branch in this repository.
+ *
+ * @returns {boolean} Whether the pull request comes from a fork
+ */
+function isForkPullRequest() {
+  if (!process.env.GITHUB_EVENT_PATH) {
+    return false
+  }
+  const event = JSON.parse((0,external_node_fs_namespaceObject.readFileSync)(process.env.GITHUB_EVENT_PATH, 'utf8'))
+  // head.repo is null when the fork was deleted.
+  return (
+    Boolean(event.pull_request) &&
+    event.pull_request.head.repo?.full_name !== process.env.GITHUB_REPOSITORY
+  )
 }
 
 async function runPages(options) {
@@ -110788,7 +110872,8 @@ async function runPages(options) {
     githubBranch,
     environment,
     commitHash,
-    waitForDeploymentReady
+    waitForDeploymentReady,
+    waitTimeout
   } = options
 
   const { id, url, aliases } = await getDeploymentUrl(
@@ -110803,21 +110888,18 @@ async function runPages(options) {
   )
 
   if (waitForDeploymentReady) {
-    let deploymentReady = false
-
-    while (!deploymentReady) {
-      deploymentReady = await waitForDeployment(
-        cloudflareToken,
-        accountId,
-        accountEmail,
-        projectId,
-        id
-      )
-
-      if (!deploymentReady) {
-        await delay(2000)
-      }
-    }
+    await poll(
+      () =>
+        waitForDeployment(
+          cloudflareToken,
+          accountId,
+          accountEmail,
+          projectId,
+          id
+        ),
+      2000,
+      waitTimeout
+    )
   }
 
   setOutput('preview_url', url)
@@ -110834,12 +110916,12 @@ async function runWorkers(options) {
     workerName,
     githubBranch,
     commitHash,
-    waitForDeploymentReady
+    waitForDeploymentReady,
+    waitTimeout
   } = options
 
-  let preview = null
-  while (!preview) {
-    preview = await getWorkerPreviewUrl(
+  const findPreview = () =>
+    getWorkerPreviewUrl(
       cloudflareToken,
       accountId,
       accountEmail,
@@ -110848,14 +110930,14 @@ async function runWorkers(options) {
       commitHash
     )
 
-    if (!preview) {
-      if (!waitForDeploymentReady) {
-        throw new Error(
-          `No Worker Preview found for ${workerName}/${githubBranch}. Set wait_until_ready: true to wait for it.`
-        )
-      }
-      await delay(5000)
-    }
+  const preview = waitForDeploymentReady
+    ? await poll(findPreview, 5000, waitTimeout)
+    : await findPreview()
+
+  if (!preview) {
+    throw new Error(
+      `No Worker Preview found for ${workerName}/${githubBranch}. Set wait_until_ready: true to wait for it.`
+    )
   }
 
   if (!preview.url) {
@@ -110872,8 +110954,14 @@ async function runWorkers(options) {
 
 async function run() {
   try {
-    const githubRef =
-      getInput('branch', { required: false }) || process.env.GITHUB_REF
+    // On pull_request events GITHUB_REF is refs/pull/N/merge. The branch name is
+    // only in GITHUB_HEAD_REF. On pull_request_target GITHUB_REF is the base
+    // branch, so keep it.
+    const inputBranch = getInput('branch', { required: false })
+    const headBranch = process.env.GITHUB_REF?.startsWith('refs/pull/')
+      ? process.env.GITHUB_HEAD_REF
+      : ''
+    const githubRef = inputBranch || headBranch || process.env.GITHUB_REF
     const githubProject = process.env.GITHUB_REPOSITORY
     const inputHash = getInput('commit_hash', { required: false })
     const projectId = getInput('cloudflare_project_id')
@@ -110882,6 +110970,12 @@ async function run() {
     if (!projectId === !workerName) {
       throw new Error(
         'Set exactly one of cloudflare_project_id (Pages) or cloudflare_worker_name (Workers).'
+      )
+    }
+
+    if (headBranch && !inputBranch && !inputHash && isForkPullRequest()) {
+      throw new Error(
+        `This pull request comes from a fork. Its branch "${githubRef}" can have the same name as a branch of ${githubProject}. Set branch or commit_hash to choose the deployment.`
       )
     }
 
@@ -110895,7 +110989,8 @@ async function run() {
       githubBranch: githubRef.replace('refs/heads/', ''),
       environment: getInput('environment', { required: false }),
       commitHash: inputHash === '' || inputHash === null ? null : inputHash,
-      waitForDeploymentReady: getInput('wait_until_ready') === 'true'
+      waitForDeploymentReady: getInput('wait_until_ready') === 'true',
+      waitTimeout: getWaitTimeout()
     }
 
     info(

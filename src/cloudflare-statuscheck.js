@@ -3,6 +3,14 @@
 import * as core from '@actions/core'
 import createCloudflareClient from './cloudflare-client.js'
 
+// A stage with one of these statuses does not run again. The other values in the
+// Cloudflare API are idle, active and success.
+const FAILED_STATUSES = {
+  failure: 'failed',
+  canceled: 'canceled',
+  skipped: 'skipped'
+}
+
 export default async function waitForDeployment(
   token,
   accountId,
@@ -33,15 +41,24 @@ export default async function waitForDeployment(
       `Deployment status (#${build.short_id}) ${build.latest_stage.name}: ${build.latest_stage.status}`
     )
 
-    if (build.latest_stage.status === 'failure') {
-      core.setFailed(`${build.latest_stage.name}: ${build.latest_stage.status}`)
-      throw new Error('Build failed. Abort.')
+    const { name, status } = build.latest_stage
+
+    if (name === 'deploy' && status === 'success') {
+      return true
     }
 
-    return (
-      build.latest_stage.name === 'deploy' &&
-      build.latest_stage.status === 'success'
-    )
+    // A skipped deployment can keep a stage that never starts, such as
+    // queued: idle.
+    const finalStatus = build.is_skipped ? 'skipped' : status
+    const outcome = FAILED_STATUSES[finalStatus]
+
+    if (outcome) {
+      const reason = build.skip_reason ? ` (${build.skip_reason})` : ''
+      core.setFailed(`${name}: ${finalStatus}${reason}`)
+      throw new Error(`Build ${outcome}. Abort.`)
+    }
+
+    return false
   } catch (error) {
     core.error('Error fetching deployment status from Cloudflare API')
     core.error(error.message)
