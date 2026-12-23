@@ -160,6 +160,17 @@ for (const repo of [{ full_name: 'someone/website' }, null]) {
   })
 }
 
+test('action keeps the base branch on pull_request_target', async () => {
+  const { code, output } = await runAction({
+    ...pages,
+    ...pullRequestFrom({ full_name: 'someone/website' }),
+    GITHUB_REF: 'refs/heads/feat/login',
+    GITHUB_HEAD_REF: 'feat/other'
+  })
+
+  assert.equal(code, 0, output)
+})
+
 test('action uses the branch input on a pull request from a fork', async () => {
   const { code, output } = await runAction({
     ...pages,

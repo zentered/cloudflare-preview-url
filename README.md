@@ -132,15 +132,15 @@ add the following secrets:
 
 ## Inputs
 
-| Name                     | Requirement | Default     | Description                                                                                                   |
-| ------------------------ | ----------- | ----------- | ------------------------------------------------------------------------------------------------------------- |
-| `cloudflare_project_id`  | one of      | -           | Cloudflare Pages project name (found in your Cloudflare Pages dashboard)                                      |
-| `cloudflare_worker_name` | one of      | -           | Worker name or id. Reads a [Worker Preview](#workers-previews) instead of a Pages deployment                  |
-| `wait_until_ready`       | optional    | `false`     | Wait until the Cloudflare deployment is ready before returning the URL                                        |
-| `wait_timeout_minutes`   | optional    | `60`        | Minutes to wait with `wait_until_ready` before the action fails. Set to `0` to wait without a limit           |
-| `environment`            | optional    | `preview`   | Filter by deployment environment (`preview` or `production`). Set to empty string to include all environments |
-| `commit_hash`            | optional    | -           | Filter deployments by commit hash. Useful when the same branch has multiple deployments                       |
-| `branch`                 | optional    | auto-detect | Override branch name for filtering. By default, the pull request head branch or the pushed branch             |
+| Name                     | Requirement | Default     | Description                                                                                                                                  |
+| ------------------------ | ----------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cloudflare_project_id`  | one of      | -           | Cloudflare Pages project name (found in your Cloudflare Pages dashboard)                                                                     |
+| `cloudflare_worker_name` | one of      | -           | Worker name or id. Reads a [Worker Preview](#workers-previews) instead of a Pages deployment                                                 |
+| `wait_until_ready`       | optional    | `false`     | Wait until the Cloudflare deployment is ready before returning the URL                                                                       |
+| `wait_timeout_minutes`   | optional    | `60`        | Minutes to wait with `wait_until_ready` before the action fails. Set to `0` to wait without a limit                                          |
+| `environment`            | optional    | `preview`   | Filter by deployment environment (`preview` or `production`). Set to empty string to include all environments                                |
+| `commit_hash`            | optional    | -           | Filter deployments by commit hash. Useful when the same branch has multiple deployments                                                      |
+| `branch`                 | optional    | auto-detect | Override branch name for filtering. By default, the pull request head branch or the pushed branch. On `pull_request_target`, the base branch |
 
 With `wait_until_ready: true`, the action fails when the Pages deployment has
 failed, was canceled or was skipped, or when `wait_timeout_minutes` runs out.
@@ -149,9 +149,13 @@ leave room for queued builds. `timeout-minutes` on the job or step still applies
 if it is shorter. v2.1.0 and earlier have no `wait_timeout_minutes` and wait
 without a limit.
 
-On a pull request from a fork, set `branch` or `commit_hash`. The action fails
-without them, because the fork's branch can have the same name as a branch of
-your repository.
+Right after a push, the newest deployment of the branch can still be the one for
+the previous commit. To get only the deployment of the current commit, set
+`commit_hash` to `${{ github.event.pull_request.head.sha || github.sha }}`.
+
+On `pull_request` events from a fork, set `branch` or `commit_hash`. The action
+fails without them, because the fork's branch can have the same name as a branch
+of your repository.
 
 A Pages deployment without a repository name in `source.config.repo_name`, such
 as a direct upload from `wrangler pages deploy`, is matched on branch,

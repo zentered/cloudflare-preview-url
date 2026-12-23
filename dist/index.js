@@ -110851,7 +110851,7 @@ async function poll(check, interval, timeoutMinutes) {
  * @returns {boolean} Whether the pull request comes from a fork
  */
 function isForkPullRequest() {
-  if (!process.env.GITHUB_HEAD_REF || !process.env.GITHUB_EVENT_PATH) {
+  if (!process.env.GITHUB_EVENT_PATH) {
     return false
   }
   const event = JSON.parse((0,external_node_fs_namespaceObject.readFileSync)(process.env.GITHUB_EVENT_PATH, 'utf8'))
@@ -110955,10 +110955,13 @@ async function runWorkers(options) {
 async function run() {
   try {
     // On pull_request events GITHUB_REF is refs/pull/N/merge. The branch name is
-    // only in GITHUB_HEAD_REF, which is empty on other events.
+    // only in GITHUB_HEAD_REF. On pull_request_target GITHUB_REF is the base
+    // branch, so keep it.
     const inputBranch = getInput('branch', { required: false })
-    const githubRef =
-      inputBranch || process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF
+    const headBranch = process.env.GITHUB_REF?.startsWith('refs/pull/')
+      ? process.env.GITHUB_HEAD_REF
+      : ''
+    const githubRef = inputBranch || headBranch || process.env.GITHUB_REF
     const githubProject = process.env.GITHUB_REPOSITORY
     const inputHash = getInput('commit_hash', { required: false })
     const projectId = getInput('cloudflare_project_id')
@@ -110970,7 +110973,7 @@ async function run() {
       )
     }
 
-    if (!inputBranch && !inputHash && isForkPullRequest()) {
+    if (headBranch && !inputBranch && !inputHash && isForkPullRequest()) {
       throw new Error(
         `This pull request comes from a fork. Its branch "${githubRef}" can have the same name as a branch of ${githubProject}. Set branch or commit_hash to choose the deployment.`
       )
