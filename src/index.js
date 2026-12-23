@@ -1,5 +1,6 @@
 'use strict'
 
+import { readFileSync } from 'node:fs'
 import * as core from '@actions/core'
 import getDeploymentUrl from './cloudflare.js'
 import checkDeploymentStatus from './cloudflare-statuscheck.js'
@@ -52,6 +53,25 @@ async function poll(check, interval, timeoutMinutes) {
     }
     await delay(Math.min(interval, remaining))
   }
+}
+
+/**
+ * Returns true when the event is a pull request from another repository.
+ * GITHUB_HEAD_REF has only the branch name, so a fork's branch can have the
+ * name of an unrelated branch in this repository.
+ *
+ * @returns {boolean} Whether the pull request comes from a fork
+ */
+function isForkPullRequest() {
+  if (!process.env.GITHUB_HEAD_REF || !process.env.GITHUB_EVENT_PATH) {
+    return false
+  }
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+  // head.repo is null when the fork was deleted.
+  return (
+    Boolean(event.pull_request) &&
+    event.pull_request.head.repo?.full_name !== process.env.GITHUB_REPOSITORY
+  )
 }
 
 async function runPages(options) {
@@ -148,10 +168,9 @@ async function run() {
   try {
     // On pull_request events GITHUB_REF is refs/pull/N/merge. The branch name is
     // only in GITHUB_HEAD_REF, which is empty on other events.
+    const inputBranch = core.getInput('branch', { required: false })
     const githubRef =
-      core.getInput('branch', { required: false }) ||
-      process.env.GITHUB_HEAD_REF ||
-      process.env.GITHUB_REF
+      inputBranch || process.env.GITHUB_HEAD_REF || process.env.GITHUB_REF
     const githubProject = process.env.GITHUB_REPOSITORY
     const inputHash = core.getInput('commit_hash', { required: false })
     const projectId = core.getInput('cloudflare_project_id')
@@ -160,6 +179,12 @@ async function run() {
     if (!projectId === !workerName) {
       throw new Error(
         'Set exactly one of cloudflare_project_id (Pages) or cloudflare_worker_name (Workers).'
+      )
+    }
+
+    if (!inputBranch && !inputHash && isForkPullRequest()) {
+      throw new Error(
+        `This pull request comes from a fork. Its branch "${githubRef}" can have the same name as a branch of ${githubProject}. Set branch or commit_hash to choose the deployment.`
       )
     }
 

@@ -2,12 +2,17 @@
 
 import assert from 'node:assert'
 import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { after, before, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const entry = fileURLToPath(new URL('../src/index.js', import.meta.url))
 const previews = '/accounts/account/workers/workers/my-worker/previews'
+
+const eventDir = mkdtempSync(join(tmpdir(), 'cloudflare-preview-url-'))
 
 const requests = []
 let stage
@@ -70,7 +75,10 @@ beforeEach(() => {
   onStatusCheck = () => {}
 })
 
-after(() => server.close())
+after(() => {
+  server.close()
+  rmSync(eventDir, { recursive: true })
+})
 
 const pages = { INPUT_CLOUDFLARE_PROJECT_ID: 'cf-project' }
 const worker = { INPUT_CLOUDFLARE_WORKER_NAME: 'my-worker' }
@@ -80,6 +88,12 @@ const pullRequest = {
 }
 // GitHub sets GITHUB_HEAD_REF to an empty string outside of pull requests.
 const push = { GITHUB_REF: 'refs/heads/feat/login', GITHUB_HEAD_REF: '' }
+
+function pullRequestFrom(repo) {
+  const path = join(eventDir, 'event.json')
+  writeFileSync(path, JSON.stringify({ pull_request: { head: { repo } } }))
+  return { ...pullRequest, GITHUB_EVENT_PATH: path }
+}
 
 function runAction(env, signal) {
   return new Promise((resolve) => {
@@ -122,6 +136,38 @@ test('action finds the Worker Preview of the head branch on pull_request', async
   assert.equal(code, 0, output)
   assert.equal(requests[0], `${previews}/feat%2Flogin`)
   assert.match(output, /name=preview_url::https:\/\/w1\.acme\.workers\.dev/)
+})
+
+test('action accepts a pull request from the same repository', async () => {
+  const { code, output } = await runAction({
+    ...pages,
+    ...pullRequestFrom({ full_name: 'zentered/website' })
+  })
+
+  assert.equal(code, 0, output)
+})
+
+for (const repo of [{ full_name: 'someone/website' }, null]) {
+  test(`action rejects a pull request from a fork: ${repo?.full_name ?? 'deleted'}`, async () => {
+    const { code, output } = await runAction({
+      ...pages,
+      ...pullRequestFrom(repo)
+    })
+
+    assert.equal(code, 1, output)
+    assert.match(output, /comes from a fork/)
+    assert.equal(requests.length, 0)
+  })
+}
+
+test('action uses the branch input on a pull request from a fork', async () => {
+  const { code, output } = await runAction({
+    ...pages,
+    ...pullRequestFrom({ full_name: 'someone/website' }),
+    INPUT_BRANCH: 'feat/login'
+  })
+
+  assert.equal(code, 0, output)
 })
 
 test('action uses the pushed branch on push', async () => {

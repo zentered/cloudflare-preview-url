@@ -97,7 +97,8 @@ The API token needs the **Account - Workers Scripts - Read** permission.
   the branch.
 - `wait_until_ready: true` polls every 5 seconds until the Preview and a
   matching deployment exist. A failed build creates no deployment, so the action
-  waits until `wait_timeout_minutes` runs out.
+  waits until `wait_timeout_minutes` runs out. v2.1.0 has no such input and
+  waits without a limit, so set `timeout-minutes` on the job.
 - On `pull_request` events `github.sha` is a merge commit that Cloudflare does
   not build. The example passes the head commit instead.
 - v2.1.0 does not detect the branch on `pull_request` events, so the example
@@ -147,6 +148,10 @@ The default of 60 minutes is three times Cloudflare's 20 minute build limit, to
 leave room for queued builds. `timeout-minutes` on the job or step still applies
 if it is shorter. v2.1.0 and earlier have no `wait_timeout_minutes` and wait
 without a limit.
+
+On a pull request from a fork, set `branch` or `commit_hash`. The action fails
+without them, because the fork's branch can have the same name as a branch of
+your repository.
 
 A Pages deployment without a repository name in `source.config.repo_name`, such
 as a direct upload from `wrangler pages deploy`, is matched on branch,
