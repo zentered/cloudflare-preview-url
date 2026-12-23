@@ -12,6 +12,7 @@ const previews = '/accounts/account/workers/workers/my-worker/previews'
 const requests = []
 let stage
 let server
+let onStatusCheck
 
 const deployment = () => ({
   id: 'd1',
@@ -56,6 +57,9 @@ before(async () => {
         result
       })
     )
+    if (url.pathname.endsWith('/deployments/d1')) {
+      onStatusCheck()
+    }
   })
   await new Promise((resolve) => server.listen(0, resolve))
 })
@@ -63,6 +67,7 @@ before(async () => {
 beforeEach(() => {
   requests.length = 0
   stage = { name: 'deploy', status: 'success' }
+  onStatusCheck = () => {}
 })
 
 after(() => server.close())
@@ -76,7 +81,7 @@ const pullRequest = {
 // GitHub sets GITHUB_HEAD_REF to an empty string outside of pull requests.
 const push = { GITHUB_REF: 'refs/heads/feat/login', GITHUB_HEAD_REF: '' }
 
-function runAction(env) {
+function runAction(env, signal) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [entry], {
       env: {
@@ -88,8 +93,11 @@ function runAction(env) {
         INPUT_ENVIRONMENT: 'preview',
         ...env
       },
-      timeout: 5000
+      signal,
+      timeout: 60000
     })
+    // An aborted signal kills the child and emits an error.
+    child.on('error', () => {})
     let output = ''
     child.stdout.on('data', (chunk) => (output += chunk))
     child.stderr.on('data', (chunk) => (output += chunk))
@@ -152,24 +160,23 @@ test('action stops waiting for a Worker Preview after wait_timeout_minutes', asy
     ...worker,
     GITHUB_REF: 'refs/heads/feat/unknown',
     INPUT_WAIT_UNTIL_READY: 'true',
-    INPUT_WAIT_TIMEOUT_MINUTES: '0.005'
+    INPUT_WAIT_TIMEOUT_MINUTES: '0.05'
   })
 
   assert.equal(code, 1, output)
-  assert.match(output, /::error::.*not ready after 0\.005 minutes/)
+  assert.match(output, /::error::.*not ready after 0\.05 minutes/)
   assert.ok(requests.length >= 2, 'checks once more at the deadline')
 })
 
 test('action returns a deployment that gets ready within the timeout', async () => {
   stage = { name: 'build', status: 'active' }
-  const result = runAction({
+  onStatusCheck = () => (stage = { name: 'deploy', status: 'success' })
+  const { code, output } = await runAction({
     ...pages,
     ...push,
     INPUT_WAIT_UNTIL_READY: 'true',
     INPUT_WAIT_TIMEOUT_MINUTES: '1'
   })
-  setTimeout(() => (stage = { name: 'deploy', status: 'success' }), 1000)
-  const { code, output } = await result
 
   assert.equal(code, 0, output)
   assert.match(output, /build: active/)
@@ -178,14 +185,26 @@ test('action returns a deployment that gets ready within the timeout', async () 
 
 test('action waits without a limit when wait_timeout_minutes is 0', async () => {
   stage = { name: 'build', status: 'active' }
-  const { signal, output } = await runAction({
-    ...pages,
-    ...push,
-    INPUT_WAIT_UNTIL_READY: 'true',
-    INPUT_WAIT_TIMEOUT_MINUTES: '0'
-  })
+  const controller = new AbortController()
+  let checks = 0
+  onStatusCheck = () => {
+    checks++
+    if (checks === 2) {
+      controller.abort()
+    }
+  }
+  const { signal, output } = await runAction(
+    {
+      ...pages,
+      ...push,
+      INPUT_WAIT_UNTIL_READY: 'true',
+      INPUT_WAIT_TIMEOUT_MINUTES: '0'
+    },
+    controller.signal
+  )
 
   assert.equal(signal, 'SIGTERM', output)
+  assert.equal(checks, 2)
   assert.doesNotMatch(output, /not ready after/)
 })
 
